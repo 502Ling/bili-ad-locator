@@ -38,15 +38,19 @@ pip install pillow
 # 0) 已知查过的视频：查本地索引
 python scripts/ad_locate.py cached --bv BV1xxxxxxxxx
 
-# 1) 下载视频 + 弹幕（示例命令）
-yt-dlp -f 'bv*[height<=720]+ba' --merge-output-format mp4 -o "work/video.%(ext)s" "https://www.bilibili.com/video/BV1xxxxxxxxx/"
-#    弹幕：https://api.bilibili.com/x/v1/dm/list.so?oid=<cid>  （cid 由 x/web-interface/view?bvid=<BV> 取）
+# 1) 一条命令下素材：view 接口取 cid → 弹幕（自动解压）→ yt-dlp 只下 P1 视频 → meta.json
+python scripts/ad_locate.py fetch --bv BV1xxxxxxxxx --outdir work
 
 # 2) 本地扫描
 python scripts/ad_locate.py scan --video work/video.mp4 --danmaku work/danmaku.xml --outdir work
 
 # 3) 接触表（每格左上角烧秒数）
 python scripts/ad_locate.py grid --frames work/f1 --start 53 --end 127 --step 5 --index-base 0 --out work/grid_A.jpg
+
+# 4) 把结论写回本地索引（打印标准四行 + 自动追加一行）
+python scripts/ad_locate.py report --bv BV1xxxxxxxxx --start 59 --end 117 \
+    --product "xxx" --confidence 高 --note "切点 70-120s + 弹幕「欢迎回来」117.5s"
+#    无广告：report --bv BV1xxxxxxxxx --no-ad
 ```
 
 把 `work/grid_A.jpg` 交给视觉模型，用 `SKILL.md` 里的提示词判一遍即可。
@@ -78,8 +82,8 @@ Claude Code 里可以用 `/video-ad-locator` 手动调，或靠 description 自�
 
 | 文件 | 说明 |
 |---|---|
-| `SKILL.md` | **核心**：完整操作手册（含 19 条实测踩过的坑），可直接当 agent skill 使用 |
-| `scripts/ad_locate.py` | ~490 行，纯标准库 + Pillow：`cached` / `api`（已停服）/ `scan` / `grid` / `submit` / `vote` / `info`；ffmpeg 写盘失败时自动改走管道落盘 |
+| `SKILL.md` | **核心**：完整操作手册（含 20 条实测踩过的坑），可直接当 agent skill 使用 |
+| `scripts/ad_locate.py` | 纯标准库 + Pillow：`cached` / `api`（已停服）/ `fetch` / `scan` / `grid` / `report` / `submit` / `vote` / `info`；ffmpeg 写盘失败时自动改走管道落盘 |
 | `state/ad-segments.example.md` | 本地索引格式模板（复制为 `ad-segments.md` 使用；真记录请勿提交） |
 
 ## 已知边界

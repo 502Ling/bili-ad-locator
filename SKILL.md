@@ -46,6 +46,10 @@ python <scripts>/ad_locate.py cached --bv BV1xxxxxxxxx
 
 先确认手头有没有现成素材（`work/video.mp4`、`work/f1/` 抽帧）——直接复用，别重复下载。
 
+> **一条命令**：`python <scripts>/ad_locate.py fetch --bv <BV> --outdir work`
+> 会做完：view 接口取 `cid/title/duration` → 下弹幕并自动解压（`work/danmaku.xml`）→ `yt-dlp --no-playlist` 只下 P1 视频（`work/video.mp4`）→ 写 `work/meta.json`。
+> 分 P 视频默认只取 P1；`--no-video` / `--no-danmaku` 可跳过对应部分。下面的手动命令供没有 yt-dlp 或想自己控参数时用。
+
 - 视频：`yt-dlp -f 'bv*[height<=720]+ba' --merge-output-format mp4 -o "work/video.%(ext)s" "https://www.bilibili.com/video/<BV>/"`
   - 未登录最高通常只有 480P——抽帧够用，不必为画质折腾登录
 - 弹幕：`https://api.bilibili.com/x/v1/dm/list.so?oid=<cid>`
@@ -105,10 +109,17 @@ python <scripts>/ad_locate.py grid --frames work/f1 --start 53 --end 127 \
 ## 步骤 6：回写索引
 
 ```bash
-# 手动追加一行到 state/ad-segments.md
-# 格式：日期|BV|起|止|产品|来源|票数|置信度|备注
-# 无广告时起止写 -1|-1
+# 打印标准结论（步骤 5 那四行）并自动追加一行到 state/ad-segments.md
+python <scripts>/ad_locate.py report --bv <BV> --start 59 --end 117 \
+  --product "xxx" --confidence 高 --note "切点 70-120s + 弹幕「欢迎回来」117.5s"
+
+# 无广告
+python <scripts>/ad_locate.py report --bv <BV> --no-ad --note "全片粗扫未见"
+
+# 只预览不写：--dry-run；同 BV 已存在时默认拒绝，要强制追加用 --force
 ```
+
+格式：`日期|BV|起|止|产品|来源|票数|置信度|备注`（无广告起止写 `-1|-1`）。
 
 ## Pitfalls（实测踩出来的）
 
@@ -134,6 +145,8 @@ python <scripts>/ad_locate.py grid --frames work/f1 --start 53 --end 127 \
 19. **`scan` 的「无强候选」不要直接当结论**：口播/气象类视频本来没有广告式快切；
     要按兜底走全片粗扫（12s）→ 6s 细扫 → 切点最密区 2s 精抽，三轮都干净才能写「无广告」，
     并在索引里用 `-1|-1` 表示无广告。
+20. **多 P 视频必须 `--no-playlist`**：否则 yt-dlp 会把整组 P 都下一遍、文件名还互相覆盖；
+    且 view 接口的 `duration` 是多 P 之和，单 P 时长看 `pages[i].duration`。
 
 ## 接入到不同的 agent
 

@@ -4,17 +4,21 @@
 子命令：
   cached  查本地索引 state/ad-segments.md（最快，0 网络 0 token）
   api     按 BVID 查 BilibiliSponsorBlock 众包库（上游已于 2026-12 停止服务，仅保留作探测）
+  fetch   给 BV 号：调 view 接口拿 cid → 下弹幕并解压 → yt-dlp 下视频 → 写 meta.json
   scan    本地视频扫描：弹幕关键词聚类 + 画面切点密度 → 输出候选区间
   grid    生成带秒数标注的接触表（交给 vision 判定）
+  report  打印标准结论并把一行记录追加到本地索引
   submit / vote / info  社区库写操作（同样已随上游下线）
 
 典型流程：
   python ad_locate.py cached --bv BV1xxxxxxxxx
     → 命中：直接用，结束
-    → 未命中：下载视频+弹幕，然后
-  python ad_locate.py scan --video v.mp4 --danmaku d.xml --outdir work/
-  python ad_locate.py grid --frames work/f1 --start 60 --end 120 --step 5 --index-base 0 --out work/g.jpg
+    → 未命中：
+  python ad_locate.py fetch --bv BV1xxxxxxxxx --outdir work
+  python ad_locate.py scan  --video work/video.mp4 --danmaku work/danmaku.xml --outdir work
+  python ad_locate.py grid  --frames work/f1 --start 60 --end 120 --step 5 --index-base 0 --out work/g.jpg
     → 把接触表交给视觉模型判定，再视需要 --step 2 收边界
+  python ad_locate.py report --bv BV1xxxxxxxxx --start 59 --end 117 --product "xxx" --confidence 高 --note "切点+弹幕"
 """
 import argparse
 import json
@@ -291,6 +295,95 @@ def cmd_grid(args):
                       "seconds": want[:len(ims)], "size": sheet.size}, ensure_ascii=False))
 
 
+# ─────────────────────────── fetch ───────────────────────────
+UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+      "(KHTML, like Gecko) Chrome/124.0 Safari/537.36")
+
+
+def _get(url, timeout=25):
+    req = urllib.request.Request(url, headers={
+        "User-Agent": UA,
+        "Referer": "https://www.bilibili.com/",
+    })
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return r.read()
+
+
+def _decompress_danmaku(raw):
+    """弹幕接口返回压缩二进制；压缩方式变过，按 15 / -15 / 31 / 47 依次试。"""
+    import zlib
+    for w in (15, -15, 31, 47):
+        try:
+            out = zlib.decompress(raw, w)
+            if b"<" in out[:200]:
+                return out
+        except Exception:
+            continue
+    return raw  # 可能本来就是明文 XML
+
+
+def cmd_fetch(args):
+    outdir = args.outdir
+    os.makedirs(outdir, exist_ok=True)
+
+    info = json.loads(_get(f"https://api.bilibili.com/x/web-interface/view?bvid={args.bv}"))
+    if info.get("code") != 0:
+        sys.exit(f"view API 失败: code={info.get('code')} {info.get('message')}")
+    d = info["data"]
+    pages = d.get("pages") or []
+    meta = {
+        "bv": args.bv,
+        "title": d.get("title"),
+        "uploader": (d.get("owner") or {}).get("name"),
+        "duration": d.get("duration"),
+        "cid": d.get("cid"),
+        "pubdate": d.get("pubdate"),
+        "pages": len(pages),
+    }
+    log(f"[fetch] {meta['title']} | {meta['uploader']} | {meta['duration']}s | cid={meta['cid']}")
+    if len(pages) > 1:
+        log(f"[fetch] 注意：这是 {len(pages)} P 的视频，默认只取 P1（--no-playlist）")
+
+    # 弹幕
+    if not args.no_danmaku:
+        dm_path = os.path.join(outdir, "danmaku.xml")
+        try:
+            raw = _get(f"https://api.bilibili.com/x/v1/dm/list.so?oid={meta['cid']}")
+            xml = _decompress_danmaku(raw)
+            with open(dm_path, "wb") as f:
+                f.write(xml)
+            meta["danmaku"] = dm_path
+            meta["danmaku_bytes"] = len(xml)
+            log(f"[fetch] 弹幕 {len(xml)} bytes → {dm_path}")
+        except Exception as e:
+            log(f"[fetch] 弹幕获取失败: {e}")
+
+    # 视频（只下视频轨：不加 +ba，避免走 ffmpeg 合并）
+    if not args.no_video:
+        have = [f for f in os.listdir(outdir)
+                if f.startswith("video.") and f.endswith((".mp4", ".mkv", ".flv", ".webm"))]
+        if have:
+            meta["video"] = os.path.join(outdir, have[0])
+            log(f"[fetch] 复用已有视频 {meta['video']}")
+        else:
+            ytdlp = args.ytdlp or os.environ.get("YTDLP") or "yt-dlp"
+            cmd = [ytdlp, "--no-warnings", "--no-playlist",
+                   "-f", "bv*[height<=720]/bv*",
+                   "-o", os.path.join(outdir, "video.%(ext)s"),
+                   f"https://www.bilibili.com/video/{args.bv}/"]
+            log("[fetch] yt-dlp 下载中…")
+            subprocess.run(cmd, check=True)
+            got = [f for f in os.listdir(outdir)
+                   if f.startswith("video.") and f.endswith((".mp4", ".mkv", ".flv", ".webm"))]
+            if got:
+                meta["video"] = os.path.join(outdir, got[0])
+
+    with open(os.path.join(outdir, "meta.json"), "w", encoding="utf-8") as f:
+        json.dump(meta, f, ensure_ascii=False, indent=1)
+    print(json.dumps(meta, ensure_ascii=False, indent=1))
+    return 0
+
+
 # ─────────────────────────── submit / vote ───────────────────────────
 def _userid(args):
     if getattr(args, "userid", None):
@@ -432,6 +525,66 @@ def cmd_cached(args):
     return 0
 
 
+def cmd_report(args):
+    """打印标准结论 + 把一行记录追加到本地索引 state/ad-segments.md。"""
+    import time as _t
+    date = args.date or _t.strftime("%Y-%m-%d")
+    if args.no_ad:
+        start = end = -1.0
+        product = "无"
+    else:
+        if args.start is None or args.end is None:
+            sys.exit("需要 --start/--end，或用 --no-ad")
+        start, end = float(args.start), float(args.end)
+        if end <= start:
+            sys.exit("--end 必须大于 --start")
+        product = args.product or "-"
+
+    def clean(s):
+        return (s or "").replace("|", "/").replace("\n", " ").strip()
+
+    product = clean(product) or "-"
+    note = clean(args.note or "")
+    conf = clean(args.confidence) or "中"
+    source = clean(args.source) or "视觉复核"
+    votes = str(args.votes if args.votes is not None else "0")
+
+    if args.no_ad:
+        print("广告段：无（全片未见广告）")
+        print(f"依据：{note or '-'}")
+        print(f"置信度：{conf}")
+    else:
+        print(f"广告段：{fmt(start)} – {fmt(end)}（约 {int(round(end - start))} 秒）")
+        print(f"产品：{product}")
+        print(f"依据：{note or '-'}")
+        print(f"置信度：{conf}")
+
+    line = f"{date}|{args.bv}|{int(round(start))}|{int(round(end))}|{product}|{source}|{votes}|{conf}|{note}"
+    if args.dry_run:
+        print(f"[dry-run] {line}")
+        return 0
+
+    rows = []
+    if os.path.exists(CACHE_MD):
+        for ln in open(CACHE_MD, encoding="utf-8"):
+            s = ln.strip()
+            if s and not s.startswith("#") and "|" in s:
+                rows.append(s)
+    if any(len(r.split("|")) > 1 and r.split("|")[1] == args.bv for r in rows) and not args.force:
+        print(f"[report] 索引里已有 {args.bv} 的记录；要覆盖/追加请加 --force", file=sys.stderr)
+        return 1
+
+    os.makedirs(os.path.dirname(CACHE_MD) or ".", exist_ok=True)
+    new_file = not os.path.exists(CACHE_MD)
+    with open(CACHE_MD, "a", encoding="utf-8") as f:
+        if new_file:
+            f.write("# 本地广告片段索引\n"
+                    "# 格式：日期|BV|起秒|止秒|产品|来源|票数|置信度|备注（无广告写 -1|-1）\n")
+        f.write(line + "\n")
+    log(f"[report] 已追加 → {CACHE_MD}")
+    return 0
+
+
 def main():
     ap = argparse.ArgumentParser()
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -461,6 +614,30 @@ def main():
     p.add_argument("--scale", type=int, default=320)
     p.add_argument("--index-base", type=int, default=1, help="f_0001.jpg 对应第 0 秒=1，否则=0")
     p.set_defaults(func=cmd_grid)
+
+    p = sub.add_parser("fetch", help="按 BV 下载素材：视频 + 弹幕 + meta.json")
+    p.add_argument("--bv", required=True)
+    p.add_argument("--outdir", default="work")
+    p.add_argument("--ytdlp", default=None, help="yt-dlp 路径（默认 PATH 里的 yt-dlp / 环境变量 YTDLP）")
+    p.add_argument("--no-video", action="store_true")
+    p.add_argument("--no-danmaku", action="store_true")
+    p.set_defaults(func=cmd_fetch)
+
+    p = sub.add_parser("report", help="打印标准结论 + 追加一行到本地索引")
+    p.add_argument("--bv", required=True)
+    p.add_argument("--start", type=float)
+    p.add_argument("--end", type=float)
+    p.add_argument("--product", default="-")
+    p.add_argument("--confidence", default="中")
+    p.add_argument("--source", default="视觉复核")
+    p.add_argument("--votes", default="0")
+    p.add_argument("--note", default="")
+    p.add_argument("--evidence", dest="note", help="--note 的别名")
+    p.add_argument("--no-ad", action="store_true")
+    p.add_argument("--date", default=None, help="默认今天 YYYY-MM-DD")
+    p.add_argument("--dry-run", action="store_true")
+    p.add_argument("--force", action="store_true")
+    p.set_defaults(func=cmd_report)
 
     p = sub.add_parser("submit", help="提交新片段（库里没有时）")
     p.add_argument("--bv", required=True)
