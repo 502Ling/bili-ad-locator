@@ -62,6 +62,18 @@ python scripts/ad_locate.py grid --frames work/f1 --start 53 --end 127 --step 5 
 置信度：视觉复核一致（±2s）
 ```
 
+## 接到你的 agent
+
+本仓库本身就是一份 [Agent Skills](https://agentskills.io) 格式的 skill（`SKILL.md` + `scripts/`），放进对应目录即可：
+
+| Agent | 放哪里 |
+|---|---|
+| Claude Code | 个人：`~/.claude/skills/video-ad-locator/`；项目：`.claude/skills/video-ad-locator/` |
+| Hermes | `%LOCALAPPDATA%\hermes\skills\video-ad-locator\`（Windows） |
+| DeepSeek Harness (DSH) | 没有 skill 注册表——让它直接读 `SKILL.md` 的路径即可 |
+
+Claude Code 里可以用 `/video-ad-locator` 手动调，或靠 description 自动触发；脚本路径用 `${CLAUDE_SKILL_DIR}/scripts/ad_locate.py`。
+
 ## 这个项目里有什么
 
 | 文件 | 说明 |

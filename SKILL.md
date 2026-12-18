@@ -6,6 +6,10 @@ license: MIT
 platforms: [windows, linux, macos]
 metadata:
   tags: [video, bilibili, advertisement, vision, sponsorblock]
+  hermes:
+    tags: [video, bilibili, advertisement, vision, sponsorblock]
+  dsh:
+    tags: [video, bilibili, advertisement, vision, sponsorblock]
 ---
 
 # Bilibili 视频广告片段定位
@@ -130,6 +134,20 @@ python <scripts>/ad_locate.py grid --frames work/f1 --start 53 --end 127 \
 19. **`scan` 的「无强候选」不要直接当结论**：口播/气象类视频本来没有广告式快切；
     要按兜底走全片粗扫（12s）→ 6s 细扫 → 切点最密区 2s 精抽，三轮都干净才能写「无广告」，
     并在索引里用 `-1|-1` 表示无广告。
+
+## 接入到不同的 agent
+
+本仓库本身就是一份 **Agent Skill**（[Agent Skills](https://agentskills.io) 格式：`SKILL.md` + `scripts/`）。
+任何能读文件、能跑命令的 agent 都能用；放进各自的 skill 目录即可被自动发现。
+
+| Agent | 放哪里 | 怎么用 |
+|---|---|---|
+| **Claude Code** | 个人：`~/.claude/skills/video-ad-locator/`（Windows 上是 `C:\Users\<你>\.claude\skills\...`）；项目：`.claude/skills/video-ad-locator/`（提交到仓库全员共享） | 按 `description` 自动触发，或 `/video-ad-locator` 手动调；引用脚本用 `${CLAUDE_SKILL_DIR}/scripts/ad_locate.py` |
+| **Hermes** | `%LOCALAPPDATA%\hermes\skills\video-ad-locator\`（Windows） | 同上，自动触发 |
+| **DeepSeek Harness (DSH)** | 不需要注册表 —— 让 agent 直接 `read` 本目录的 `SKILL.md` | 在任务里写「先读 `<路径>/SKILL.md` 再执行」 |
+| 其他 agent | 把 `SKILL.md` 放进它的 rules/instructions，或直接让它读 | — |
+
+> 本仓库的脚本不依赖工作目录（`ad_locate.py` 用相对自身位置找 `state/`），放在哪都能跑。
 
 ## 依赖
 
