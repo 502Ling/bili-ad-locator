@@ -1,0 +1,21 @@
+__pycache__/
+*.pyc
+*.pyo
+.venv/
+venv/
+
+# 运行产物 / 临时文件
+work/
+*.mp4
+*.flv
+*.xml
+*.jpg
+*.png
+
+# 本地索引（真实记录不提交）
+state/ad-segments.md
+
+# 凭据
+cookies*.txt
+*.cookie
+.env
